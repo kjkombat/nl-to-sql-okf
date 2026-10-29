@@ -1,0 +1,5 @@
+google-adk>=2.2.0,<3.0.0
+google-cloud-dataplex>=2.21.0
+python-dotenv>=1.0.0
+pytest>=8.3.4
+ruff>=0.4.6

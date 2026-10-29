@@ -1,0 +1,17 @@
+[project]
+name = "nl-to-sql-okf"
+version = "0.1.0"
+description = "NL-to-SQL ADK agent grounded at runtime by an OKF bundle published to Knowledge Catalog"
+license = { text = "Apache License 2.0" }
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+
+[tool.pytest.ini_options]
+pythonpath = "."
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["okf"]  # vendored sample bundle
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
