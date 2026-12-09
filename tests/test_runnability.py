@@ -120,27 +120,32 @@ def test_as_of_date_defaults_to_today_utc(monkeypatch) -> None:
     assert today in app.agent._as_of_date_text()
 
 
-def test_build_generate_content_config_supports_gemini_3_and_4() -> None:
+def test_build_generate_content_config_for_gemini_4() -> None:
     import app.agent
 
-    cfg_v4 = app.agent.build_generate_content_config(
+    cfg_low = app.agent.build_generate_content_config(
         "gemini-4-hydrogen", thinking_level="low", include_thoughts=False
     )
-    assert cfg_v4.thinking_config is not None
-    assert cfg_v4.thinking_config.thinking_level == types.ThinkingLevel.LOW
-    assert cfg_v4.thinking_config.include_thoughts is False
+    assert cfg_low.thinking_config is not None
+    assert cfg_low.thinking_config.thinking_level == types.ThinkingLevel.LOW
+    assert cfg_low.thinking_config.include_thoughts is False
 
-    cfg_v3 = app.agent.build_generate_content_config(
-        "gemini-3.8-flash", thinking_level="high", include_thoughts=True
+    cfg_high = app.agent.build_generate_content_config(
+        "gemini-4-hydrogen", thinking_level="high", include_thoughts=True
     )
-    assert cfg_v3.thinking_config is not None
-    assert cfg_v3.thinking_config.thinking_level == types.ThinkingLevel.HIGH
-    assert cfg_v3.thinking_config.include_thoughts is True
+    assert cfg_high.thinking_config is not None
+    assert cfg_high.thinking_config.thinking_level == types.ThinkingLevel.HIGH
+    assert cfg_high.thinking_config.include_thoughts is True
 
-    cfg_v25 = app.agent.build_generate_content_config(
-        "gemini-2.5-flash", thinking_level="low", include_thoughts=False
+    cfg_default = app.agent.build_generate_content_config(
+        "gemini-4-hydrogen", thinking_level="", include_thoughts=False
     )
-    assert cfg_v25.thinking_config is None
+    assert cfg_default.thinking_config is None
+
+    cfg_other = app.agent.build_generate_content_config(
+        "other-model", thinking_level="low", include_thoughts=False
+    )
+    assert cfg_other.thinking_config is None
 
 
 def test_log_cache_usage_logs_hit_percentage_and_skips_partial(caplog) -> None:

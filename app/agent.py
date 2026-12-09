@@ -24,7 +24,7 @@ os.environ["GOOGLE_GENAI_USE_VERTEXAI"] = "True"
 if not os.getenv("GOOGLE_CLOUD_PROJECT"):
     _, os.environ["GOOGLE_CLOUD_PROJECT"] = google.auth.default()
 
-MODEL_NAME = os.getenv("MODEL_NAME", "gemini-3.8-flash")
+MODEL_NAME = os.getenv("MODEL_NAME", "gemini-4-hydrogen")
 SQL_DIALECT = os.getenv("SQL_DIALECT", "ANSI SQL")
 MODEL_THINKING_LEVEL = os.getenv("MODEL_THINKING_LEVEL", "").strip().lower()
 MODEL_INCLUDE_THOUGHTS = os.getenv("MODEL_INCLUDE_THOUGHTS", "false").strip().lower() in (
@@ -42,13 +42,13 @@ def build_generate_content_config(
     thinking_level: str = MODEL_THINKING_LEVEL,
     include_thoughts: bool = MODEL_INCLUDE_THOUGHTS,
 ) -> types.GenerateContentConfig:
-    """Build generation config with Gemini 3.x / 4.x thinking controls.
+    """Build generation config with Gemini 4 thinking controls.
 
     Gemini 4 models require ``thinking_level`` (they reject ``thinking_budget``),
     and rely on implicit/durable prefix caching rather than explicit CachedContent.
     """
     thinking_config: types.ThinkingConfig | None = None
-    if model_name.startswith(("gemini-3", "gemini-4")) and (thinking_level or include_thoughts):
+    if model_name.startswith("gemini-4") and (thinking_level or include_thoughts):
         thinking_config = types.ThinkingConfig(
             thinking_level=thinking_level or None,
             include_thoughts=include_thoughts,

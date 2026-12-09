@@ -108,11 +108,11 @@ produce it any way you like:
   invariance so implicit caches stay warm across days and eval runs.
 - **Cache telemetry (`log_cache_usage`).** An `after_model_callback` logs `prompt_token_count` and
   `cached_content_token_count` (`hit %`) so you can verify cache hits in logs.
-- **Gemini 3.x & 4.x thinking controls (`MODEL_THINKING_LEVEL`, `MODEL_INCLUDE_THOUGHTS`).**
+- **Gemini 4 thinking controls (`MODEL_THINKING_LEVEL`, `MODEL_INCLUDE_THOUGHTS`).**
   `build_generate_content_config()` applies `ThinkingConfig(thinking_level=..., include_thoughts=...)`
-  for both `gemini-3*` and `gemini-4*` models. Note that **Gemini 4 series models require
-  `thinking_level` (they reject `thinking_budget`) and rely on implicit/durable prefix caching rather
-  than explicit `CachedContent` APIs**.
+  for `gemini-4*` models. **Gemini 4 series models require `thinking_level` (they reject
+  `thinking_budget`) and rely on implicit/durable prefix caching rather than explicit
+  `CachedContent` APIs**.
 
 ### Scaling beyond SQL generation
 
