@@ -1,6 +1,8 @@
-"""Offline tests: the agent builds, and the catalog calls are shaped correctly."""
+"""Offline tests: the agent builds, callbacks enforce caching rules, and catalog calls are shaped right."""
 
+import logging
 import os
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +13,7 @@ os.environ.setdefault("KC_ENTRY_GROUP", "acme_retail_okf")
 from google.adk.agents import Agent  # noqa: E402
 from google.adk.apps import App  # noqa: E402
 from google.adk.models import LlmRequest  # noqa: E402
+from google.genai import types  # noqa: E402
 
 from app import catalog  # noqa: E402
 
@@ -22,6 +25,7 @@ def test_agent_runnability() -> None:
     assert app.agent.root_agent.name == "root_agent"
     assert isinstance(app.agent.app, App)
     assert app.agent.root_agent.before_model_callback is app.agent.add_catalog_context
+    assert app.agent.root_agent.after_model_callback is app.agent.log_cache_usage
 
 
 def test_search_is_semantic_and_scoped_to_the_entry_group() -> None:
@@ -53,21 +57,107 @@ def test_lookup_context_returns_yaml_for_at_most_ten_entries() -> None:
     assert request.options["format"] == "yaml"
 
 
-def test_callback_adds_context_to_the_request_only() -> None:
+def test_callback_adds_context_dynamic_date_and_session_affinity(monkeypatch) -> None:
     import app.agent
 
+    monkeypatch.setenv("AS_OF_DATE", "2026-09-27")
     user_event = SimpleNamespace(
         author="user", content=SimpleNamespace(parts=[SimpleNamespace(text="revenue?")])
     )
     callback_context = SimpleNamespace(
-        session=SimpleNamespace(events=[user_event]),
+        session=SimpleNamespace(id="sess-123", events=[user_event]),
         user_content=SimpleNamespace(parts=[SimpleNamespace(text="and by channel?")]),
         state={},
     )
-    request = LlmRequest()
+    request = LlmRequest(
+        model="gemini-4-hydrogen",
+        config=types.GenerateContentConfig(
+            http_options=types.HttpOptions(headers={"Accept": "application/json"})
+        ),
+    )
     with patch.object(app.agent, "catalog_context", return_value="CTX") as fetch:
         app.agent.add_catalog_context(callback_context, request)
 
     fetch.assert_called_once_with("revenue? and by channel?")
     assert "KNOWLEDGE CATALOG CONTEXT:\nCTX" in request.config.system_instruction
+    assert "2026-09-27" not in request.config.system_instruction
+    assert len(request.contents) == 1
+    assert "TODAY'S DATE (UTC): 2026-09-27." in request.contents[0].parts[0].text
+    assert request.config.http_options is not None
+    assert request.config.http_options.headers["Accept"] == "application/json"
+    assert request.config.http_options.headers["X-Vertex-AI-Session-Id"].startswith("okf-prefix-")
     assert callback_context.state == {}
+
+
+def test_prefix_affinity_is_date_invariant_and_date_suffix_is_idempotent(monkeypatch) -> None:
+    import app.agent
+
+    ctx = SimpleNamespace(session=SimpleNamespace(id="s1", events=[]), user_content=None)
+    req_a = LlmRequest(model="gemini-4-hydrogen")
+    req_b = LlmRequest(model="gemini-4-hydrogen")
+
+    with patch.object(app.agent, "catalog_context", return_value="SAME_CTX"):
+        monkeypatch.setenv("AS_OF_DATE", "2026-09-27")
+        app.agent.add_catalog_context(ctx, req_a)
+        app.agent._append_dynamic_date_suffix(req_a)
+
+        monkeypatch.setenv("AS_OF_DATE", "2026-11-22")
+        app.agent.add_catalog_context(ctx, req_b)
+
+    assert len(req_a.contents) == 1
+    assert req_a.config.system_instruction == req_b.config.system_instruction
+    assert (
+        req_a.config.http_options.headers["X-Vertex-AI-Session-Id"]
+        == req_b.config.http_options.headers["X-Vertex-AI-Session-Id"]
+    )
+
+
+def test_as_of_date_defaults_to_today_utc(monkeypatch) -> None:
+    import app.agent
+
+    monkeypatch.delenv("AS_OF_DATE", raising=False)
+    today = datetime.now(UTC).date().isoformat()
+    assert today in app.agent._as_of_date_text()
+
+
+def test_build_generate_content_config_supports_gemini_3_and_4() -> None:
+    import app.agent
+
+    cfg_v4 = app.agent.build_generate_content_config(
+        "gemini-4-hydrogen", thinking_level="low", include_thoughts=False
+    )
+    assert cfg_v4.thinking_config is not None
+    assert cfg_v4.thinking_config.thinking_level == types.ThinkingLevel.LOW
+    assert cfg_v4.thinking_config.include_thoughts is False
+
+    cfg_v3 = app.agent.build_generate_content_config(
+        "gemini-3.8-flash", thinking_level="high", include_thoughts=True
+    )
+    assert cfg_v3.thinking_config is not None
+    assert cfg_v3.thinking_config.thinking_level == types.ThinkingLevel.HIGH
+    assert cfg_v3.thinking_config.include_thoughts is True
+
+    cfg_v25 = app.agent.build_generate_content_config(
+        "gemini-2.5-flash", thinking_level="low", include_thoughts=False
+    )
+    assert cfg_v25.thinking_config is None
+
+
+def test_log_cache_usage_logs_hit_percentage_and_skips_partial(caplog) -> None:
+    import app.agent
+
+    ctx = SimpleNamespace(agent_name="root_agent")
+    partial_resp = SimpleNamespace(
+        partial=True,
+        usage_metadata=SimpleNamespace(prompt_token_count=1000, cached_content_token_count=900),
+    )
+    final_resp = SimpleNamespace(
+        partial=False,
+        usage_metadata=SimpleNamespace(prompt_token_count=10000, cached_content_token_count=9500),
+    )
+    with caplog.at_level(logging.INFO, logger="app.agent"):
+        app.agent.log_cache_usage(ctx, partial_resp)
+        assert not caplog.records
+        app.agent.log_cache_usage(ctx, final_resp)
+        assert len(caplog.records) == 1
+        assert "prompt=10000 cached=9500 (95.0%)" in caplog.records[0].message

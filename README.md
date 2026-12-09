@@ -83,6 +83,52 @@ produce it any way you like:
 - **Browse it.** The OKF repo includes a graph viewer; `okf/acme_retail/viz.html` is the generated
   view of the sample bundle.
 
+> [!WARNING]
+> **Clean third-party OKF exports before uploading to Knowledge Catalog (Dataplex).**
+> Automated OKF exports from external catalog providers such as **Atlan** frequently include large
+> volumes of irrelevant or non-runnable content—for example, verbatim BI / Power BI DAX measures,
+> UI formatting placeholders, duplicate YAML metadata headers, and unverified or deprecated metrics.
+> Always strip non-runnable BI formulas, redundant metadata, and stale definitions from your OKF
+> bundle **before** running `kcmd push`. Uploading raw exports wastes `LookupContext` token budget,
+> dilutes model attention across competing definitions, inflates thinking-token latency, and causes
+> the model to hallucinate BI display names instead of warehouse SQL columns.
+
+## Caching, thinking & scaling to production
+
+`app/agent.py` includes four lightweight, warehouse-agnostic patterns for Vertex AI Gemini:
+
+- **Multi-region session affinity (`X-Vertex-AI-Session-Id`).** Because `GOOGLE_CLOUD_LOCATION`
+  defaults to `global`, `add_catalog_context` attaches an `X-Vertex-AI-Session-Id` header keyed by a
+  hash of the static prefix (`system_instruction`). Consistent-hash routing directs requests sharing
+  the same retrieved catalog subset to the same serving replica, enabling high implicit prefix-cache
+  hit rates even on Turn 1 of a new session.
+- **Prefix-first dynamic date suffix (`AS_OF_DATE`).** Today's UTC date (or a fixed `AS_OF_DATE` for
+  evals) is appended to `llm_request.contents` as a trailing dynamic suffix rather than inside
+  `system_instruction`. Keeping timestamps out of the static prefix preserves byte-0 prefix
+  invariance so implicit caches stay warm across days and eval runs.
+- **Cache telemetry (`log_cache_usage`).** An `after_model_callback` logs `prompt_token_count` and
+  `cached_content_token_count` (`hit %`) so you can verify cache hits in logs.
+- **Gemini 3.x & 4.x thinking controls (`MODEL_THINKING_LEVEL`, `MODEL_INCLUDE_THOUGHTS`).**
+  `build_generate_content_config()` applies `ThinkingConfig(thinking_level=..., include_thoughts=...)`
+  for both `gemini-3*` and `gemini-4*` models. Note that **Gemini 4 series models require
+  `thinking_level` (they reject `thinking_budget`) and rely on implicit/durable prefix caching rather
+  than explicit `CachedContent` APIs**.
+
+### Scaling beyond SQL generation
+
+This starter repo intentionally stops at SQL generation (no execution tool). If you later attach a
+live warehouse execution tool (e.g., via MCP), consider adding:
+
+1. **Two-stage split (Investigator → Synthesizer):** Keep SQL reasoning on a strong
+   investigator model and hand raw rows to a fast, history-free synthesizer (e.g., `Flash-Lite` with
+   thinking off) for user-facing formatting.
+2. **Pre-execution SQL gate & multi-turn filter ledger:** Validate generated SQL with `sqlglot` in
+   `before_tool_callback` (read-only enforcement, syntax/dialect checks, and multi-turn `WHERE`
+   filter preservation) before hitting the warehouse.
+3. **Read-only SQL result cache & async fleet telemetry:** Add a short-TTL in-memory cache for
+   identical read-only queries, and wire ADK's `BigQueryAgentAnalyticsPlugin` with a
+   `content_formatter` that scrubs catalog prefixes and raw query rows before writing.
+
 ## Setup
 
 1. **Python environment** (this directory has its own `.venv`):
